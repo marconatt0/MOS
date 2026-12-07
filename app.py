@@ -146,7 +146,6 @@ def multi(label, col, df=dados):
 
 st.sidebar.header("Filtros")
 f_site = multi("Site", "Site")
-f_id = multi("ID Sharing", "ID Sharing")
 f_cat = multi("Categoria", "Categoria")
 f_det = multi("Detentora", "Detentora")
 f_sta = st.sidebar.multiselect(
@@ -157,7 +156,7 @@ if len(mp):
     f_mos = st.sidebar.date_input("MOS Plan (período)", value=(mp.min().date(), mp.max().date()))
 
 m = pd.Series(True, index=dados.index)
-for col, sel in [("Site", f_site), ("ID Sharing", f_id), ("Categoria", f_cat), ("Detentora", f_det)]:
+for col, sel in [("Site", f_site), ("Categoria", f_cat), ("Detentora", f_det)]:
     if sel:
         m &= dados[col].isin(sel)
 if f_sta:
