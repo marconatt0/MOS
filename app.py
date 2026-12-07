@@ -1,4 +1,8 @@
 import io
+import re
+import shutil
+import time
+import unicodedata
 import zipfile
 from pathlib import Path
 
@@ -38,9 +42,8 @@ def to_date(v):
     return pd.to_datetime(v, errors="coerce", dayfirst=True) if pd.notna(v) and str(v).strip() not in ("", "\xa0") else pd.NaT
 
 
-@st.cache_data
-def carregar_xlsx():
-    abas = pd.read_excel(XLSX, sheet_name=None, dtype=object)
+def parse(src):
+    abas = pd.read_excel(src, sheet_name=None, dtype=object)
     out = []
     for nome, df in abas.items():
         df = df.copy()
@@ -67,6 +70,58 @@ def carregar_xlsx():
     d = d[COLS].copy()
     d.insert(0, "_id", range(len(d)))
     return d
+
+
+@st.cache_data
+def carregar_xlsx():
+    return parse(XLSX)
+
+
+def chave(df):
+    def n(x):
+        x = unicodedata.normalize("NFKD", str(x)).encode("ascii", "ignore").decode().lower()
+        return " ".join(re.sub(r"[^a-z0-9]+", " ", x).split())
+    return df["Site"].map(n) + "|" + df["Categoria"].map(n) + "|" + df["Ofensor"].map(n)
+
+
+def mesclar(atual, novo):
+    """Sobrepõe 'novo' em 'atual'. Retorna (resultado, relatório). Campos vazios no novo não apagam nada."""
+    atual, novo = atual.copy(), novo.copy()
+    atual["_k"], novo["_k"] = chave(atual), chave(novo)
+    # alternativa: Site+Categoria quando for único dos dois lados
+    sc = lambda df: df["Site"].str.lower() + "|" + df["Categoria"].str.lower()
+    atual["_sc"], novo["_sc"] = sc(atual), sc(novo)
+    unico_a = atual["_sc"].map(atual["_sc"].value_counts()) == 1
+    unico_n = novo["_sc"].map(novo["_sc"].value_counts()) == 1
+    mapa = {}
+    for i, r in novo.iterrows():
+        alvo = atual.index[atual["_k"] == r["_k"]]
+        if len(alvo) == 0 and unico_n[i]:
+            alvo = atual.index[(atual["_sc"] == r["_sc"]) & unico_a]
+        if len(alvo) and alvo[0] not in mapa.values():
+            mapa[i] = alvo[0]
+    campos = [c for c in COLS if c != "Aba"]
+    rel, novos = [], []
+    for i, r in novo.iterrows():
+        if i in mapa:
+            a = mapa[i]
+            for c in campos:
+                v = r[c]
+                if pd.isna(v) or str(v).strip() == "":
+                    continue
+                old = atual.at[a, c]
+                if str(old) != str(v):
+                    rel.append({"Site": atual.at[a, "Site"], "Categoria": atual.at[a, "Categoria"],
+                                "Campo": c, "Antes": "" if pd.isna(old) else old, "Depois": v})
+                    atual.at[a, c] = v
+        else:
+            novos.append(r[["_id"] + COLS])
+    res = atual[["_id"] + COLS]
+    if novos:
+        nv = pd.DataFrame(novos)
+        nv["_id"] = range(res["_id"].max() + 1, res["_id"].max() + 1 + len(nv))
+        res = pd.concat([res, nv], ignore_index=True)
+    return res, pd.DataFrame(rel), len(mapa), len(novos)
 
 
 def carregar():
@@ -154,7 +209,7 @@ def downloads(df, k):
         d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv", key=f"d3{k}")
 
 
-tab1, tab2 = st.tabs(["✏️ Pendências (editável)", "📅 Casos 2026"])
+tab1, tab2, tab3 = st.tabs(["✏️ Pendências (editável)", "📅 Casos 2026", "📥 Atualizar planilha"])
 
 with tab1:
     metricas(fed)
@@ -199,6 +254,31 @@ with tab2:
         c: st.column_config.DateColumn(c, format="DD/MM/YYYY") for c in DATAS})
     st.subheader("Baixar CSV")
     downloads(f26, "2026")
+
+with tab3:
+    st.markdown("Envie uma planilha nova (.xlsx, mesmas colunas). Itens que **já existem** (mesmo Site + Categoria + Ofensor) "
+                "são **sobrescritos** com os valores da nova planilha, inclusive a nova data de **MOS Plan**; "
+                "células vazias na nova planilha **não apagam** o que já existe. Itens que não existiam são **adicionados**, "
+                "e o que não vier na nova planilha é **mantido**.")
+    up = st.file_uploader("Nova planilha", type=["xlsx"])
+    if up is not None:
+        novo = parse(up)
+        res, rel, n_att, n_new = mesclar(dados, novo)
+        k1, k2, k3 = st.columns(3)
+        k1.metric("Itens atualizados", n_att)
+        k2.metric("Itens novos", n_new)
+        k3.metric("Mantidos sem mudança", len(dados) - n_att)
+        mp_alt = rel[rel["Campo"] == "MOS Plan"] if len(rel) else rel
+        st.write(f"**{len(mp_alt)} item(ns) com data de MOS Plan alterada** | {len(rel)} alterações de campo no total")
+        if len(rel):
+            st.dataframe(rel.astype(str), hide_index=True, use_container_width=True, height=300)
+        if st.button("✅ Aplicar na base", type="primary"):
+            if WORK.exists():
+                shutil.copy(WORK, BASE / f"backup_{time.strftime('%Y%m%d_%H%M%S')}.csv")
+            st.session_state.dados = res
+            salvar(res)
+            st.success("Planilha aplicada. Backup da versão anterior salvo em data/.")
+            st.rerun()
 
 # ------------------------------------------------------------------ e-mail de cobrança
 st.subheader("E-mail de cobrança")
