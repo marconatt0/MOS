@@ -85,44 +85,36 @@ def chave(df):
 
 
 def mesclar(atual, novo):
-    """Sobrepõe 'novo' em 'atual'. Retorna (resultado, relatório). Campos vazios no novo não apagam nada."""
+    """Sites presentes em 'novo' são substituídos por inteiro. Demais sites ficam como estão.
+    Em itens equivalentes (mesmo Site+Categoria+Ofensor), campos vazios no novo herdam o valor antigo."""
     atual, novo = atual.copy(), novo.copy()
     atual["_k"], novo["_k"] = chave(atual), chave(novo)
-    # alternativa: Site+Categoria quando for único dos dois lados
-    sc = lambda df: df["Site"].str.lower() + "|" + df["Categoria"].str.lower()
-    atual["_sc"], novo["_sc"] = sc(atual), sc(novo)
-    unico_a = atual["_sc"].map(atual["_sc"].value_counts()) == 1
-    unico_n = novo["_sc"].map(novo["_sc"].value_counts()) == 1
-    mapa = {}
-    for i, r in novo.iterrows():
-        alvo = atual.index[atual["_k"] == r["_k"]]
-        if len(alvo) == 0 and unico_n[i]:
-            alvo = atual.index[(atual["_sc"] == r["_sc"]) & unico_a]
-        if len(alvo) and alvo[0] not in mapa.values():
-            mapa[i] = alvo[0]
+    sites = set(novo["Site"].str.lower())
+    dentro = atual["Site"].str.lower().isin(sites)
+    antigos, resto = atual[dentro], atual[~dentro]
     campos = [c for c in COLS if c != "Aba"]
-    rel, novos = [], []
-    for i, r in novo.iterrows():
-        if i in mapa:
-            a = mapa[i]
+    usados = set()
+    linhas = []
+    for _, r in novo.iterrows():
+        cand = antigos.index[(antigos["_k"] == r["_k"]) & ~antigos.index.isin(usados)]
+        if len(cand):
+            usados.add(cand[0])
             for c in campos:
-                v = r[c]
-                if pd.isna(v) or str(v).strip() == "":
-                    continue
-                old = atual.at[a, c]
-                if str(old) != str(v):
-                    rel.append({"Site": atual.at[a, "Site"], "Categoria": atual.at[a, "Categoria"],
-                                "Campo": c, "Antes": "" if pd.isna(old) else old, "Depois": v})
-                    atual.at[a, c] = v
-        else:
-            novos.append(r[["_id"] + COLS])
-    res = atual[["_id"] + COLS]
-    if novos:
-        nv = pd.DataFrame(novos)
-        nv["_id"] = range(res["_id"].max() + 1, res["_id"].max() + 1 + len(nv))
-        res = pd.concat([res, nv], ignore_index=True)
-    return res, pd.DataFrame(rel), len(mapa), len(novos)
-
+                if pd.isna(r[c]) or str(r[c]).strip() == "":
+                    r[c] = antigos.at[cand[0], c]
+        linhas.append(r)
+    nv = pd.DataFrame(linhas)
+    nv["_id"] = range(atual["_id"].max() + 1, atual["_id"].max() + 1 + len(nv))
+    res = pd.concat([resto[["_id"] + COLS], nv[["_id"] + COLS]], ignore_index=True)
+    fmt = lambda col: col.dropna().dt.strftime("%d/%m/%Y").drop_duplicates().tolist()
+    rel = []
+    for site in sorted(sites):
+        o = antigos[antigos["Site"].str.lower() == site]
+        n = nv[nv["Site"].str.lower() == site]
+        rel.append({"Site": n["Site"].iloc[0], "Situação": "substituído" if len(o) else "novo",
+                    "Itens antes": len(o), "Itens depois": len(n),
+                    "MOS Plan antes": ", ".join(fmt(o["MOS Plan"])), "MOS Plan depois": ", ".join(fmt(n["MOS Plan"]))})
+    return res, pd.DataFrame(rel), len(resto)
 
 def carregar():
     if WORK.exists():
@@ -256,22 +248,20 @@ with tab2:
     downloads(f26, "2026")
 
 with tab3:
-    st.markdown("Envie uma planilha nova (.xlsx, mesmas colunas). Itens que **já existem** (mesmo Site + Categoria + Ofensor) "
-                "são **sobrescritos** com os valores da nova planilha, inclusive a nova data de **MOS Plan**; "
-                "células vazias na nova planilha **não apagam** o que já existe. Itens que não existiam são **adicionados**, "
-                "e o que não vier na nova planilha é **mantido**.")
+    st.markdown("Envie uma planilha nova (.xlsx, mesmas colunas). Cada **site** que aparecer nela tem **todos os itens substituídos** "
+                "pelos da nova planilha, inclusive a nova data de **MOS Plan**. Sites que não estão na nova planilha são **mantidos**, "
+                "e sites novos são **adicionados**. Se um item continua igual (mesmo Site + Categoria + Ofensor) e a nova planilha "
+                "deixou Status/datas em branco, o valor que você já tinha é preservado.")
     up = st.file_uploader("Nova planilha", type=["xlsx"])
     if up is not None:
         novo = parse(up)
-        res, rel, n_att, n_new = mesclar(dados, novo)
-        k1, k2, k3 = st.columns(3)
-        k1.metric("Itens atualizados", n_att)
-        k2.metric("Itens novos", n_new)
-        k3.metric("Mantidos sem mudança", len(dados) - n_att)
-        mp_alt = rel[rel["Campo"] == "MOS Plan"] if len(rel) else rel
-        st.write(f"**{len(mp_alt)} item(ns) com data de MOS Plan alterada** | {len(rel)} alterações de campo no total")
-        if len(rel):
-            st.dataframe(rel.astype(str), hide_index=True, use_container_width=True, height=300)
+        res, rel, n_mant = mesclar(dados, novo)
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Sites substituídos", int((rel["Situação"] == "substituído").sum()))
+        k2.metric("Sites novos", int((rel["Situação"] == "novo").sum()))
+        k3.metric("Itens mantidos (outros sites)", n_mant)
+        k4.metric("Total depois", len(res))
+        st.dataframe(rel, hide_index=True, use_container_width=True, height=300)
         if st.button("✅ Aplicar na base", type="primary"):
             if WORK.exists():
                 shutil.copy(WORK, BASE / f"backup_{time.strftime('%Y%m%d_%H%M%S')}.csv")
