@@ -11,8 +11,8 @@ WORK = BASE / "mos_dados.csv"  # cópia de trabalho com as suas edições
 
 COLS = ["Site", "ID Sharing", "Categoria", "Detentora", "Status", "MOS Plan", "Data Previsão",
         "Data Conclusão", "Ofensor", "Ação", "Obs. data (original)", "Aba"]
-STATUS_PADRAO = ["Pendente", "Cobrado previsão", "Cobrado status", "Chamado aberto",
-                 "Em andamento", "Concluído"]
+STATUS_PADRAO = ["Em andamento", "Cobrado", "Ninho habitado", "Concluído"]
+ABA_2026 = "Base 2026"
 DATAS = ["MOS Plan", "Data Previsão", "Data Conclusão"]
 
 st.set_page_config(page_title="MOS", page_icon="🗂️", layout="wide")
@@ -20,17 +20,16 @@ st.set_page_config(page_title="MOS", page_icon="🗂️", layout="wide")
 
 def norm_status(v):
     s = " ".join(str(v).replace("\xa0", " ").split()) if pd.notna(v) else ""
+    low = s.lower()
     if not s:
         return ""
-    low = s.lower()
-    if low.startswith("chamado aberto"):
-        return "Chamado aberto"
-    for ref in ("Concluído", "Pendente", "Cobrado previsão", "Cobrado status"):
-        if low == ref.lower():
-            return ref
-    if low in ("resolvido",):
+    if "ninho habitado" in low:
+        return "Ninho habitado"
+    if low.startswith(("concluído", "concluido", "resolvido", "zeladoria feita")):
         return "Concluído"
-    if low == "andamento":
+    if low.startswith("cobrado"):
+        return "Cobrado"
+    if low.startswith(("chamado aberto", "em andamento", "andamento", "pendente")):
         return "Em andamento"
     return s
 
@@ -76,6 +75,7 @@ def carregar():
         d["_id"] = d["_id"].astype(int)
         for c in DATAS:
             d[c] = pd.to_datetime(d[c].replace("", None), errors="coerce")
+        d["Status"] = d["Status"].map(norm_status)
         return d
     return carregar_xlsx().copy()
 
@@ -119,91 +119,93 @@ if f_mos and len(f_mos) == 2:
     ini, fim = map(pd.Timestamp, f_mos)
     m &= dados["MOS Plan"].between(ini, fim) | dados["MOS Plan"].isna()
 filtrado = dados[m]
-
-c1, c2, c3, c4 = st.columns(4)
-c1.metric("Itens filtrados", len(filtrado))
-c2.metric("Sites", filtrado["Site"].nunique())
-c3.metric("Concluídos", int((filtrado["Status"] == "Concluído").sum()))
-c4.metric("Em aberto", int((filtrado["Status"] != "Concluído").sum()))
-
-# ------------------------------------------------------------------ edição
-st.subheader("Itens")
-st.caption("Edite **Status**, **Data Previsão** e **Data Conclusão** direto na tabela e clique em *Salvar alterações*.")
-status_ops = sorted(set(STATUS_PADRAO) | set(dados["Status"].unique()) - {""})
-cfg = {
-    "_id": None,
-    "Status": st.column_config.SelectboxColumn("Status", options=status_ops),
-    "MOS Plan": st.column_config.DateColumn("MOS Plan", format="DD/MM/YYYY", disabled=True),
-    "Data Previsão": st.column_config.DateColumn("Data Previsão", format="DD/MM/YYYY"),
-    "Data Conclusão": st.column_config.DateColumn("Data Conclusão", format="DD/MM/YYYY"),
-    "Ação": st.column_config.TextColumn("Ação", width="large"),
-    "Ofensor": st.column_config.TextColumn("Ofensor", width="medium"),
-}
-livres = ["Status", "Data Previsão", "Data Conclusão"]
-editado = st.data_editor(
-    filtrado, column_config=cfg, hide_index=True, use_container_width=True, height=420,
-    disabled=[c for c in filtrado.columns if c not in livres], key="editor",
-)
-
-b1, b2, _ = st.columns([1, 1, 4])
-if b1.button("💾 Salvar alterações", type="primary"):
-    d = dados.set_index("_id")
-    e = editado.set_index("_id")
-    for c in livres:
-        d.loc[e.index, c] = e[c]
-    st.session_state.dados = d.reset_index()[dados.columns]
-    salvar(st.session_state.dados)
-    st.success("Alterações salvas.")
-    st.rerun()
-if b2.button("↩️ Restaurar planilha original"):
-    WORK.unlink(missing_ok=True)
-    del st.session_state["dados"]
-    st.rerun()
-
-# ------------------------------------------------------------------ download
-st.subheader("Baixar CSV")
-saida = filtrado.drop(columns="_id").copy()
-for c in DATAS:
-    saida[c] = saida[c].dt.strftime("%d/%m/%Y")
-saida["ID Sharing"] = saida["ID Sharing"].replace("", "SEM_ID")
+f26 = filtrado[filtrado["Aba"] == ABA_2026]
+fed = filtrado[filtrado["Aba"] != ABA_2026]
 
 
-def csv_bytes(df):
-    return df.to_csv(index=False, sep=";").encode("utf-8-sig")
+def metricas(df):
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Itens filtrados", len(df))
+    c2.metric("Sites", df["Site"].nunique())
+    c3.metric("Concluídos", int((df["Status"] == "Concluído").sum()))
+    c4.metric("Em aberto", int((df["Status"] != "Concluído").sum()))
 
 
-d1, d2, d3 = st.columns(3)
-d1.download_button("⬇️ Tudo que está filtrado (1 CSV)", csv_bytes(saida), "mos_filtrado.csv", "text/csv")
-buf = io.BytesIO()
-with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-    for sid, g in saida.groupby("ID Sharing"):
-        z.writestr(f"{sid}.csv", csv_bytes(g))
-d2.download_button(f"⬇️ Um CSV por sharing (.zip, {saida['ID Sharing'].nunique()} arquivos)",
-                   buf.getvalue(), "mos_por_sharing.zip", "application/zip")
-ids = sorted(saida["ID Sharing"].unique())
-if ids:
-    esc = d3.selectbox("Ou escolha um sharing", ids, label_visibility="collapsed")
-    d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv")
+def downloads(df, k):
+    saida = df.drop(columns="_id").copy()
+    for c in DATAS:
+        saida[c] = saida[c].dt.strftime("%d/%m/%Y")
+    saida["ID Sharing"] = saida["ID Sharing"].replace("", "SEM_ID")
+
+    def csv_bytes(x):
+        return x.to_csv(index=False, sep=";").encode("utf-8-sig")
+
+    d1, d2, d3 = st.columns(3)
+    d1.download_button("⬇️ Tudo que está filtrado (1 CSV)", csv_bytes(saida), f"mos_filtrado_{k}.csv", "text/csv", key=f"d1{k}")
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for sid, g in saida.groupby("ID Sharing"):
+            z.writestr(f"{sid}.csv", csv_bytes(g))
+    d2.download_button(f"⬇️ Um CSV por sharing (.zip, {saida['ID Sharing'].nunique()} arquivos)",
+                       buf.getvalue(), f"mos_por_sharing_{k}.zip", "application/zip", key=f"d2{k}")
+    ids = sorted(saida["ID Sharing"].unique())
+    if ids:
+        esc = d3.selectbox("Ou escolha um sharing", ids, label_visibility="collapsed", key=f"sb{k}")
+        d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv", key=f"d3{k}")
+
+
+tab1, tab2 = st.tabs(["✏️ Pendências (editável)", "📅 Casos 2026"])
+
+with tab1:
+    metricas(fed)
+    st.caption("Edite **Status**, **Data Previsão** e **Data Conclusão** direto na tabela e clique em *Salvar alterações*.")
+    status_ops = sorted(set(STATUS_PADRAO) | set(dados["Status"].unique()) - {""})
+    cfg = {
+        "_id": None,
+        "Status": st.column_config.SelectboxColumn("Status", options=status_ops),
+        "MOS Plan": st.column_config.DateColumn("MOS Plan", format="DD/MM/YYYY"),
+        "Data Previsão": st.column_config.DateColumn("Data Previsão", format="DD/MM/YYYY"),
+        "Data Conclusão": st.column_config.DateColumn("Data Conclusão", format="DD/MM/YYYY"),
+        "Ação": st.column_config.TextColumn("Ação", width="large"),
+        "Ofensor": st.column_config.TextColumn("Ofensor", width="medium"),
+    }
+    livres = ["Status", "Data Previsão", "Data Conclusão"]
+    editado = st.data_editor(
+        fed, column_config=cfg, hide_index=True, use_container_width=True, height=420,
+        disabled=[c for c in fed.columns if c not in livres], key="editor",
+    )
+    b1, b2, _ = st.columns([1, 1, 4])
+    if b1.button("💾 Salvar alterações", type="primary"):
+        d = dados.set_index("_id")
+        e = editado.set_index("_id")
+        for c in livres:
+            d.loc[e.index, c] = e[c]
+        st.session_state.dados = d.reset_index()[dados.columns]
+        salvar(st.session_state.dados)
+        st.success("Alterações salvas.")
+        st.rerun()
+    if b2.button("↩️ Restaurar planilha original"):
+        WORK.unlink(missing_ok=True)
+        del st.session_state["dados"]
+        st.rerun()
+    st.subheader("Baixar CSV")
+    downloads(fed, "pend")
+
+with tab2:
+    metricas(f26)
+    st.caption("Somente consulta.")
+    v = f26.drop(columns=["_id", "Aba"])
+    st.dataframe(v, hide_index=True, use_container_width=True, height=420, column_config={
+        c: st.column_config.DateColumn(c, format="DD/MM/YYYY") for c in DATAS})
+    st.subheader("Baixar CSV")
+    downloads(f26, "2026")
 
 # ------------------------------------------------------------------ e-mail de cobrança
 st.subheader("E-mail de cobrança")
-st.caption("Escolha o sharing; o texto lista só os itens em aberto. Use o ícone de copiar no canto do bloco.")
-ids_email = sorted(i for i in filtrado["ID Sharing"].unique() if i)
-sel = st.selectbox("Sharing", ["(todos os itens filtrados)"] + ids_email, key="sel_email")
-base = filtrado if sel.startswith("(") else filtrado[filtrado["ID Sharing"] == sel]
-abertos = base[base["Status"] != "Concluído"]
-linhas = []
-for _, r in abertos.iterrows():
-    prev = r["Data Previsão"].strftime("%d/%m/%Y") if pd.notna(r["Data Previsão"]) else "sem previsão"
-    ofensor = " ".join(str(r["Ofensor"]).split())
-    linhas.append(f"• {r['Site']} | {r['Categoria']} | {ofensor} | Status: {r['Status'] or 'sem status'} | Previsão: {prev}")
-itens = "\n".join(linhas) if linhas else "• (nenhum item em aberto)"
-email = f"""Prezados,
-Solicitamos, por gentileza, atualização sobre as pendências abaixo:
-
-{itens}
+st.caption("Os itens seguem anexos no CSV. Use o ícone de copiar no canto do bloco.")
+st.code("""Prezados,
+Solicitamos, por gentileza, atualização sobre as pendências anexadas.
 
 Pedimos que nos informem a data prevista de conclusão de cada item e, para os que já foram executados, que enviem a evidência (fotos) para o fechamento.
 Ficamos à disposição e aguardamos retorno.
-Atenciosamente,"""
-st.code(email, language=None, wrap_lines=True)
+Atenciosamente,""", language=None, wrap_lines=True)
