@@ -201,7 +201,7 @@ def downloads(df, k):
         d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv", key=f"d3{k}")
 
 
-tab1, tab2, tab3 = st.tabs(["✏️ Pendências (editável)", "📅 Casos 2026", "📥 Atualizar planilha"])
+tab1, tab2, tab3 = st.tabs(["✏️ Pendências (editável)", "📅 Base 2026", "📥 Atualizar planilha"])
 
 with tab1:
     metricas(fed)
