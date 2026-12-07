@@ -196,20 +196,14 @@ linhas = []
 for _, r in abertos.iterrows():
     prev = r["Data Previsão"].strftime("%d/%m/%Y") if pd.notna(r["Data Previsão"]) else "sem previsão"
     ofensor = " ".join(str(r["Ofensor"]).split())
-    linhas.append(f"- {r['Site']} | {r['Categoria']} | {ofensor} | Status: {r['Status'] or 'sem status'} | Previsão: {prev}")
-itens = "\n".join(linhas) if linhas else "- (nenhum item em aberto)"
-email = f"""Assunto: Cobrança de pendências – Sharing ______________ – MOS
-
-Prezados,
-
-Solicitamos, por gentileza, atualização sobre o sharing ______________, identificado no MOS, referente às pendências abaixo:
+    linhas.append(f"• {r['Site']} | {r['Categoria']} | {ofensor} | Status: {r['Status'] or 'sem status'} | Previsão: {prev}")
+itens = "\n".join(linhas) if linhas else "• (nenhum item em aberto)"
+email = f"""Prezados,
+Solicitamos, por gentileza, atualização sobre as pendências abaixo:
 
 {itens}
 
 Pedimos que nos informem a data prevista de conclusão de cada item e, para os que já foram executados, que enviem a evidência (fotos) para o fechamento.
-
 Ficamos à disposição e aguardamos retorno.
-
-Atenciosamente,
-______________"""
+Atenciosamente,"""
 st.code(email, language=None, wrap_lines=True)
