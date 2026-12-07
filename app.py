@@ -184,3 +184,32 @@ ids = sorted(saida["ID Sharing"].unique())
 if ids:
     esc = d3.selectbox("Ou escolha um sharing", ids, label_visibility="collapsed")
     d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv")
+
+# ------------------------------------------------------------------ e-mail de cobrança
+st.subheader("E-mail de cobrança")
+st.caption("Escolha o sharing; o texto lista só os itens em aberto. Use o ícone de copiar no canto do bloco.")
+ids_email = sorted(i for i in filtrado["ID Sharing"].unique() if i)
+sel = st.selectbox("Sharing", ["(todos os itens filtrados)"] + ids_email, key="sel_email")
+base = filtrado if sel.startswith("(") else filtrado[filtrado["ID Sharing"] == sel]
+abertos = base[base["Status"] != "Concluído"]
+linhas = []
+for _, r in abertos.iterrows():
+    prev = r["Data Previsão"].strftime("%d/%m/%Y") if pd.notna(r["Data Previsão"]) else "sem previsão"
+    ofensor = " ".join(str(r["Ofensor"]).split())
+    linhas.append(f"- {r['Site']} | {r['Categoria']} | {ofensor} | Status: {r['Status'] or 'sem status'} | Previsão: {prev}")
+itens = "\n".join(linhas) if linhas else "- (nenhum item em aberto)"
+email = f"""Assunto: Cobrança de pendências – Sharing ______________ – MOS
+
+Prezados,
+
+Solicitamos, por gentileza, atualização sobre o sharing ______________, identificado no MOS, referente às pendências abaixo:
+
+{itens}
+
+Pedimos que nos informem a data prevista de conclusão de cada item e, para os que já foram executados, que enviem a evidência (fotos) para o fechamento.
+
+Ficamos à disposição e aguardamos retorno.
+
+Atenciosamente,
+______________"""
+st.code(email, language=None, wrap_lines=True)
