@@ -217,20 +217,31 @@ with tab1:
         "Ofensor": st.column_config.TextColumn("Ofensor", width="medium"),
     }
     livres = ["Status", "Data Previsão", "Data Conclusão"]
+    cfg["Mover"] = st.column_config.CheckboxColumn("→ 2026", help="Marque para enviar a linha para a Base 2026")
+    entrada = fed.copy()
+    entrada.insert(0, "Mover", False)
     editado = st.data_editor(
-        fed, column_config=cfg, hide_index=True, use_container_width=True, height=420,
-        disabled=[c for c in fed.columns if c not in livres], key="editor",
+        entrada, column_config=cfg, hide_index=True, use_container_width=True, height=420,
+        disabled=[c for c in fed.columns if c not in livres], key=f"editor{st.session_state.get('ver', 0)}",
     )
-    b1, b2, _ = st.columns([1, 1, 4])
-    if b1.button("💾 Salvar alterações", type="primary"):
+    def aplicar(mover=False):
         d = dados.set_index("_id")
         e = editado.set_index("_id")
         for c in livres:
             d.loc[e.index, c] = e[c]
+        if mover:
+            d.loc[e.index[e["Mover"].astype(bool)], "Aba"] = ABA_2026
         st.session_state.dados = d.reset_index()[dados.columns]
         salvar(st.session_state.dados)
-        st.success("Alterações salvas.")
+        st.session_state.ver = st.session_state.get("ver", 0) + 1
         st.rerun()
+
+    b1, b3, b2, _ = st.columns([1, 1.4, 1.4, 2])
+    if b1.button("💾 Salvar alterações", type="primary"):
+        aplicar()
+    n_mover = int(editado["Mover"].sum())
+    if b3.button(f"➡️ Mover {n_mover} p/ Base 2026", disabled=n_mover == 0):
+        aplicar(mover=True)
     if b2.button("↩️ Restaurar planilha original"):
         WORK.unlink(missing_ok=True)
         del st.session_state["dados"]
