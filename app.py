@@ -182,7 +182,7 @@ def downloads(df, k):
     saida = df.drop(columns="_id").copy()
     for c in DATAS:
         saida[c] = saida[c].dt.strftime("%d/%m/%Y")
-    saida["ID Sharing"] = saida["ID Sharing"].replace("", "SEM_ID")
+    saida["Detentora"] = saida["Detentora"].replace("", "SEM_DETENTORA")
 
     def csv_bytes(x):
         return x.to_csv(index=False, sep=";").encode("utf-8-sig")
@@ -191,14 +191,14 @@ def downloads(df, k):
     d1.download_button("⬇️ Tudo que está filtrado (1 CSV)", csv_bytes(saida), f"mos_filtrado_{k}.csv", "text/csv", key=f"d1{k}")
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        for sid, g in saida.groupby("ID Sharing"):
+        for sid, g in saida.groupby("Detentora"):
             z.writestr(f"{sid}.csv", csv_bytes(g))
-    d2.download_button(f"⬇️ Um CSV por sharing (.zip, {saida['ID Sharing'].nunique()} arquivos)",
-                       buf.getvalue(), f"mos_por_sharing_{k}.zip", "application/zip", key=f"d2{k}")
-    ids = sorted(saida["ID Sharing"].unique())
+    d2.download_button(f"⬇️ Um CSV por sharing (detentora, .zip, {saida['Detentora'].nunique()} arquivos)",
+                       buf.getvalue(), f"mos_por_detentora_{k}.zip", "application/zip", key=f"d2{k}")
+    ids = sorted(saida["Detentora"].unique())
     if ids:
-        esc = d3.selectbox("Ou escolha um sharing", ids, label_visibility="collapsed", key=f"sb{k}")
-        d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["ID Sharing"] == esc]), f"{esc}.csv", "text/csv", key=f"d3{k}")
+        esc = d3.selectbox("Ou escolha um sharing (detentora)", ids, label_visibility="collapsed", key=f"sb{k}")
+        d3.download_button(f"⬇️ CSV de {esc}", csv_bytes(saida[saida["Detentora"] == esc]), f"{esc}.csv", "text/csv", key=f"d3{k}")
 
 
 tab1, tab2, tab3 = st.tabs(["✏️ Pendências (editável)", "📅 Base 2026", "📥 Atualizar planilha"])
